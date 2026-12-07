@@ -1,5 +1,6 @@
 """Instance-local native FLA CP adapters for GDN and KDA mixers."""
 
+import dis
 import inspect
 from functools import update_wrapper
 from types import FunctionType, MethodType
@@ -146,16 +147,26 @@ def _rebind_with_seams(forward, raw, replacements, kernels):
 _GATED_DELTA_KERNELS = frozenset(("torch_chunk_gated_delta_rule", "causal_conv1d_fn"))
 
 
+def _global_loads(function):
+    return {
+        instruction.argval
+        for instruction in dis.get_instructions(function)
+        if instruction.opname == "LOAD_GLOBAL"
+    }
+
+
 def _stock_gated_delta_forward(mixer):
     """The Transformers forward and its unwrapped function, if it loads both kernels."""
     forward = getattr(mixer.forward, "__func__", None)
     raw = inspect.unwrap(forward) if forward is not None else None
-    if (
-        not isinstance(raw, FunctionType)
-        or _loaded_kernels(raw, _GATED_DELTA_KERNELS) != _GATED_DELTA_KERNELS
-    ):
-        raise ValueError(f"Unsupported gated-delta forward: {type(mixer).__name__}")
-    return forward, raw
+    if isinstance(raw, FunctionType):
+        # Only global loads can be rebound; ``module.kernel(...)`` merely shares the name.
+        loaded = _global_loads(raw)
+        for helper in _seams(raw, _GATED_DELTA_KERNELS).values():
+            loaded |= _global_loads(helper)
+        if _GATED_DELTA_KERNELS <= loaded:
+            return forward, raw
+    raise ValueError(f"Unsupported gated-delta forward: {type(mixer).__name__}")
 
 
 def _global_cu_seqlens(x, world, local_cu=None):

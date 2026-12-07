@@ -196,8 +196,30 @@ def test_both_call_layouts_are_wired(monkeypatch, source):
     assert layout.causal_conv1d_fn(x, None)[0] == "torch conv"
 
 
-def test_forward_without_reachable_conv_is_rejected(monkeypatch):
-    mixer, _ = _module_mixer(NO_CONV)
+# kernels called as attributes of a module object: rebinding globals cannot reach them
+ATTRIBUTE = (
+    _KERNELS
+    + """
+import types
+kernels = types.SimpleNamespace(
+    causal_conv1d_fn=causal_conv1d_fn,
+    torch_chunk_gated_delta_rule=torch_chunk_gated_delta_rule,
+)
+
+class GatedDeltaNet:
+    def forward(self, x):
+        conv = kernels.causal_conv1d_fn(x, self.weight)
+        return conv, kernels.torch_chunk_gated_delta_rule(x, x, x, x, x)[0]
+"""
+)
+
+
+@pytest.mark.parametrize("source", [NO_CONV, ATTRIBUTE], ids=["no-conv", "attribute"])
+def test_unreachable_kernels_are_rejected(monkeypatch, source):
+    mixer, _ = _module_mixer(source)
     monkeypatch.setattr(recurrent, "require_fla_cp", lambda: (None, None, None))
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda group: 2)
     with pytest.raises(ValueError, match="Unsupported gated-delta forward"):
         recurrent.validate_recurrent([mixer], 2)
+    with pytest.raises(ValueError, match="Unsupported gated-delta forward"):
+        recurrent.wire_gated_delta([mixer], None)
