@@ -64,15 +64,7 @@ def validate_recurrent(models, cp_size):
                 continue
             if hasattr(mixer, "chunk_gated_delta_rule"):
                 continue
-            forward = getattr(mixer.forward, "__func__", None)
-            raw = inspect.unwrap(forward) if forward is not None else None
-            if not isinstance(raw, FunctionType) or not {
-                "torch_chunk_gated_delta_rule",
-                "causal_conv1d_fn",
-            } <= set(raw.__code__.co_names):
-                raise ValueError(
-                    f"Unsupported gated-delta forward: {type(mixer).__name__}"
-                )
+            _stock_gated_delta_forward(mixer)
         if cp_size < 2:
             raise ValueError("Gated-delta CP requires at least two ranks")
     return mixers
@@ -102,6 +94,68 @@ def _rebind_globals(function, replacements):
     if wrapped is not None:
         clone.__wrapped__ = rebound
     return clone
+
+
+def _plain(function):
+    """The Python function behind a module global; ``kernels`` turns hub-decorated
+    functions into modules that close over it."""
+    import torch
+
+    if isinstance(function, torch.nn.Module):
+        function = inspect.getclosurevars(type(function).forward).nonlocals.get("func")
+    function = inspect.unwrap(function) if function is not None else None
+    return function if isinstance(function, FunctionType) else None
+
+
+def _seams(raw, kernels):
+    """Same-module helpers ``raw`` calls that look up one of ``kernels`` themselves.
+
+    Transformers >= 5.25 calls the convolution (and Mamba2's scan) through
+    ``causal_conv1d_forward`` (and ``mamba2_scan_forward``).
+    """
+    seams = {}
+    for name in raw.__code__.co_names:
+        if name in kernels:
+            continue
+        helper = _plain(raw.__globals__.get(name))
+        if (
+            helper is not None
+            and helper.__globals__ is raw.__globals__
+            and kernels & set(helper.__code__.co_names)
+        ):
+            seams[name] = helper
+    return seams
+
+
+def _loaded_kernels(raw, kernels):
+    names = set(raw.__code__.co_names)
+    for helper in _seams(raw, kernels).values():
+        names |= set(helper.__code__.co_names)
+    return names & kernels
+
+
+def _rebind_with_seams(forward, raw, replacements, kernels):
+    """Rebind the kernels in ``forward`` and in the helpers it reaches them through."""
+    seams = {
+        name: _rebind_globals(helper, replacements)
+        for name, helper in _seams(raw, kernels).items()
+    }
+    return _rebind_globals(forward, replacements | seams)
+
+
+_GATED_DELTA_KERNELS = frozenset(("torch_chunk_gated_delta_rule", "causal_conv1d_fn"))
+
+
+def _stock_gated_delta_forward(mixer):
+    """The Transformers forward and its unwrapped function, if it loads both kernels."""
+    forward = getattr(mixer.forward, "__func__", None)
+    raw = inspect.unwrap(forward) if forward is not None else None
+    if (
+        not isinstance(raw, FunctionType)
+        or _loaded_kernels(raw, _GATED_DELTA_KERNELS) != _GATED_DELTA_KERNELS
+    ):
+        raise ValueError(f"Unsupported gated-delta forward: {type(mixer).__name__}")
+    return forward, raw
 
 
 def _global_cu_seqlens(x, world, local_cu=None):
@@ -213,25 +267,20 @@ def wire_gated_delta(mixers, cp_group):
             replace(mixer, "chunk_gated_delta_rule", delta)
             replace(mixer, "causal_conv1d_fn", conv)
         else:
-            forward = mixer.forward.__func__
-            raw = inspect.unwrap(forward)
-            if not {"torch_chunk_gated_delta_rule", "causal_conv1d_fn"} <= set(
-                raw.__code__.co_names
-            ):
-                raise ValueError(
-                    f"Unsupported gated-delta forward: {type(mixer).__name__}"
-                )
+            forward, raw = _stock_gated_delta_forward(mixer)
             replace(
                 mixer,
                 "forward",
                 MethodType(
-                    _rebind_globals(
+                    _rebind_with_seams(
                         forward,
+                        raw,
                         {
                             "torch_chunk_gated_delta_rule": delta,
                             "torch_recurrent_gated_delta_rule": delta,
                             "causal_conv1d_fn": conv,
                         },
+                        _GATED_DELTA_KERNELS,
                     ),
                     mixer,
                 ),
