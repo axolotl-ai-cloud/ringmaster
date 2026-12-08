@@ -76,7 +76,8 @@ def test_wiring_routes_both_kernels_and_restores(monkeypatch):
 
 
 def test_helpers_are_found_through_hub_wrappers():
-    from ringmaster.mamba import _plain, _seams
+    from ringmaster.mamba import _KERNELS
+    from ringmaster.recurrent import _plain, _seams
 
     def helper():
         return causal_conv1d_fn()  # noqa: F821
@@ -98,4 +99,4 @@ def test_helpers_are_found_through_hub_wrappers():
 
     module.helper = wrap(clone)
     assert _plain(module.helper) is clone
-    assert _seams(module.forward) == {"helper": clone}
+    assert _seams(module.forward, _KERNELS) == {"helper": clone}

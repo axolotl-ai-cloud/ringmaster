@@ -3,50 +3,12 @@
 import inspect
 from types import FunctionType, MethodType
 
-from .recurrent import _rebind_globals
+from .recurrent import _loaded_kernels, _rebind_with_seams
 
 
 _KERNELS = frozenset(
     ("mamba2_chunk_scan", "causal_conv1d_fn", "mamba2_split_conv1d_scan_combined")
 )
-
-
-def _plain(function):
-    """The Python function behind a module global; ``kernels`` turns hub-decorated
-    functions into modules that close over it."""
-    import torch
-
-    if isinstance(function, torch.nn.Module):
-        function = inspect.getclosurevars(type(function).forward).nonlocals.get("func")
-    function = inspect.unwrap(function) if function is not None else None
-    return function if isinstance(function, FunctionType) else None
-
-
-def _seams(raw):
-    """Same-module helpers ``raw`` calls that look up a kernel global themselves.
-
-    Transformers >= 5.25 calls the convolution and the scan through
-    ``causal_conv1d_forward`` and ``mamba2_scan_forward``.
-    """
-    seams = {}
-    for name in raw.__code__.co_names:
-        if name in _KERNELS:
-            continue
-        helper = _plain(raw.__globals__.get(name))
-        if (
-            helper is not None
-            and helper.__globals__ is raw.__globals__
-            and _KERNELS & set(helper.__code__.co_names)
-        ):
-            seams[name] = helper
-    return seams
-
-
-def _loaded_kernels(raw):
-    names = set(raw.__code__.co_names)
-    for helper in _seams(raw).values():
-        names |= set(helper.__code__.co_names)
-    return names & _KERNELS
 
 
 def mamba2_mixers(model):
@@ -56,18 +18,9 @@ def mamba2_mixers(model):
     for module in model.modules():
         forward = getattr(module.forward, "__func__", None)
         raw = inspect.unwrap(forward) if forward is not None else None
-        if isinstance(raw, FunctionType) and _loaded_kernels(raw) == _KERNELS:
+        if isinstance(raw, FunctionType) and _loaded_kernels(raw, _KERNELS) == _KERNELS:
             mixers.append(module)
     return mixers
-
-
-def _rebind_with_seams(forward, raw, replacements):
-    """Rebind the kernels in ``forward`` and in the helpers it reaches them through."""
-    seams = {
-        name: _rebind_globals(helper, replacements)
-        for name, helper in _seams(raw).items()
-    }
-    return _rebind_globals(forward, replacements | seams)
 
 
 def _bindings(raw, group):
@@ -323,7 +276,7 @@ def wire_mamba2(mixers, group):
                 )
                 mixer.norm.forward = norm_forward
             adapted_forward = MethodType(
-                _rebind_with_seams(forward, raw, _bindings(raw, group)), mixer
+                _rebind_with_seams(forward, raw, _bindings(raw, group), _KERNELS), mixer
             )
             originals.append(
                 (mixer, "forward" in vars(mixer), vars(mixer).get("forward"))
