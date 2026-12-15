@@ -116,7 +116,9 @@ from ringmaster.cp_collectives import AllGatherCP as _AllGather
 
 
 def _native_cp(mixer, conv_kernel_size, build_cp_context):
-    from fla.modules.convolution import causal_conv1d as fla_causal_conv1d
+    from ringmaster.recurrent import fla_causal_conv1d as _fla_causal_conv1d
+
+    fla_causal_conv1d = _fla_causal_conv1d()
 
     for fn_name in ("chunk_gated_delta_rule", "recurrent_gated_delta_rule"):
         kernel = getattr(mixer, fn_name, None)

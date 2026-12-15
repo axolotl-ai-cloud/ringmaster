@@ -34,10 +34,19 @@ def gated_delta_mixers(model):
     ]
 
 
+def fla_causal_conv1d():
+    """FLA's ``causal_conv1d``: ``fla.modules.causal_conv1d`` since FLA 0.6.0, ``fla.modules.convolution`` before."""
+    try:
+        from fla.modules.causal_conv1d import causal_conv1d
+    except ImportError:
+        from fla.modules.convolution import causal_conv1d
+    return causal_conv1d
+
+
 def require_fla_cp():
     """Require importable native CP kernels, rather than package metadata alone."""
     try:
-        from fla.modules.convolution import causal_conv1d
+        causal_conv1d = fla_causal_conv1d()
         from fla.ops.cp import build_cp_context
         from fla.ops.gated_delta_rule import chunk_gated_delta_rule
     except ImportError as exc:
