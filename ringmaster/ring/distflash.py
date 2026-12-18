@@ -28,6 +28,7 @@ import math
 import torch
 import torch.distributed as dist
 
+from ringmaster.compat import on_accelerator
 from ringmaster.ring.kernels import hf_kernels_block, math_block
 from ringmaster.ring.merge import update_out_and_lse
 from ringmaster.ring.p2p_attn import _flash_ops, _shift_sync
@@ -94,7 +95,7 @@ class DistFlashAttention(torch.autograd.Function):
         scale = scaling if scaling is not None else 1.0 / math.sqrt(q.shape[-1])
         ranks = dist.get_process_group_ranks(group)
         up, down = ranks[(r + 1) % P], ranks[(r - 1) % P]
-        flash = _flash_ops() is not None and q.is_cuda
+        flash = _flash_ops() is not None and on_accelerator(q)
         ctx.flash = flash
 
         qd = q.transpose(1, 2).contiguous()

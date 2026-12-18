@@ -8,6 +8,7 @@ must match it (the kernels are what `varlen_block_*` dispatches to on GPU).
 
 import pytest
 import torch
+from _accel import DEVICE_TYPE
 
 from ringmaster.ring.varlen_blocks import (
     _flash_varlen_ops,
@@ -18,12 +19,12 @@ from ringmaster.ring.varlen_blocks import (
     masked_block_fwd,
 )
 
-CUDA = torch.cuda.is_available()
+GPU = torch.accelerator.is_available()
 IMPLS = ["flash_attention_2", "flash_attention_3", "flash_attention_4"]
 
 
 def _available(impl):
-    if not CUDA:
+    if not GPU:
         return False
     try:
         return _flash_varlen_ops(impl) is not None
@@ -42,12 +43,12 @@ def _close(a, b, atol=2e-2, rtol=4e-2):
     return bool(((af - bf).abs() <= atol + rtol * bf.abs()).all())
 
 
-@pytest.mark.skipif(not CUDA, reason="flash varlen kernels need CUDA")
+@pytest.mark.skipif(not GPU, reason="flash varlen kernels need an accelerator")
 @pytest.mark.parametrize("impl", IMPLS)
 def test_flash_block_matches_explicit(impl):
     if not _available(impl):
         pytest.skip(f"{impl} not available")
-    dev = "cuda"
+    dev = DEVICE_TYPE
     L, Hq, Hkv, d = 64, 8, 2, 64
     scale = 1.0 / (d ** 0.5)
     torch.manual_seed(0)
@@ -90,6 +91,6 @@ def test_flash_block_matches_explicit(impl):
     assert _close(dvf2, dve2), f"{impl} offdiag dv"
 
 
-@pytest.mark.skipif(not CUDA, reason="needs CUDA")
+@pytest.mark.skipif(not GPU, reason="needs an accelerator")
 def test_at_least_fa2_available():
     assert _available("flash_attention_2"), "flash_attention_2 varlen ops must load"

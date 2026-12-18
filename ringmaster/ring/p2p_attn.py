@@ -18,6 +18,7 @@ from functools import lru_cache
 import torch
 import torch.distributed as dist
 
+from ringmaster.compat import on_accelerator
 from ringmaster.hf_flash import loaded_flash_attn_funcs
 from ringmaster.ring.merge import update_out_and_lse
 
@@ -127,7 +128,7 @@ class RingP2PAttention(torch.autograd.Function):
         rank = dist.get_rank(group)
         send, recv = _peers(group)
         scale = scaling if scaling is not None else 1.0 / math.sqrt(q.shape[-1])
-        ops = _flash_ops() if q.is_cuda else None  # flash kernel is CUDA-only
+        ops = _flash_ops() if on_accelerator(q) else None  # flash kernels run on accelerators only
         ctx.flash = ops is not None
 
         if ctx.flash:
@@ -283,7 +284,7 @@ class RingP2PAttention(torch.autograd.Function):
 
 def ring_p2p_attention(q, k, v, *, group, causal, scaling):
     """q/k/v: [b, H, s_local, d]. Returns [b, s_local, H, d] (interface output layout)."""
-    if q.shape[1] != k.shape[1] and (not q.is_cuda or _flash_ops() is None):
+    if q.shape[1] != k.shape[1] and (not on_accelerator(q) or _flash_ops() is None):
         if q.shape[1] % k.shape[1]:
             raise ValueError("Query heads must be divisible by KV heads")
         repeats = q.shape[1] // k.shape[1]

@@ -78,7 +78,7 @@ def setup(
     num_kv_heads: Optional[int] = None,
     device_mesh: "Optional[DeviceMesh]" = None,
     cp_dim: str = "cp",
-    device_type: str = "cuda",
+    device_type: Optional[str] = None,
     inner_attn: str = "flash_attention_2",
 ) -> CPRuntime:
     """Resolve config + groups, register the backend, install the process runtime.

@@ -1,14 +1,13 @@
 """Gated multi-GPU test: DistFlashAttn-style balanced contiguous ring — full
-fwd+bwd vs single-GPU causal attention at P=2 (NCCL). Validates the hand-written
+fwd+bwd vs single-GPU causal attention at P=2 (NCCL/XCCL). Validates the hand-written
 backward on the real target (the CPU/gloo backward deadlocks on autograd worker
-threads, so CPU only validates the forward schedule). Requires >= 2 CUDA devices."""
+threads, so CPU only validates the forward schedule). Requires >= 2 accelerator devices."""
 
 import os
 
 import pytest
 import torch
-
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import DEVICE_TYPE, MULTI_GPU, dist_backend, set_device
 
 
 def _worker(rank, world, out_q):
@@ -16,12 +15,12 @@ def _worker(rank, world, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29658")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         from ringmaster.ring.distflash import distflash_attention
 
-        dev = torch.device("cuda", rank)
+        dev = torch.device(DEVICE_TYPE, rank)
         B, H, D, S = 1, 8, 64, 1024
         loc = S // world
         torch.manual_seed(0)
@@ -63,7 +62,7 @@ def _worker(rank, world, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 def test_distflash_gpu_fwd_bwd_matches_full_causal():
     import torch.multiprocessing as mp
 

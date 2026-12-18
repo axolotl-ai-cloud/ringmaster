@@ -11,6 +11,7 @@ from __future__ import annotations
 import torch
 import torch.distributed as dist
 
+from ringmaster.compat import on_accelerator
 from ringmaster.config import RotateMethod
 from ringmaster.profiling import timed_collective
 from ringmaster.ring.kernels import PROVIDERS
@@ -133,7 +134,7 @@ def varlen_ring_attention(
 
     L, S = qb.shape[1], k_full.shape[1]
     dev = qb.device
-    if q.is_cuda and (
+    if on_accelerator(q) and (
         attn_implementation.startswith("flash_attention") or "/" in attn_implementation
     ):
         from ringmaster.strategies.ulysses import _flash_varlen_fn

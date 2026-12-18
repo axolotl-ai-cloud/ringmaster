@@ -2,14 +2,15 @@
 
 Shards both inputs and reference with the runtime's load_balance (zigzag reorders
 tokens) and compares this rank's slice — exactly how the axolotl plugin wires it,
-across providers and layouts. Requires >= 2 CUDA devices."""
+across providers and layouts. Requires >= 2 accelerator devices."""
 
 import os
 
 import pytest
 import torch
 
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import MULTI_GPU, dist_backend, set_device
+
 
 # (provider, load_balance): provider drives the ring loop's block kernel and only
 # matters for the contiguous ring (none); head_tail/distflash route to their own
@@ -27,8 +28,8 @@ def _worker(rank: int, world: int, provider: str, load_balance: str, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29590")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         import ringmaster as rm
         from ringmaster.shard import shard_batch
@@ -89,7 +90,7 @@ def _worker(rank: int, world: int, provider: str, load_balance: str, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 @pytest.mark.parametrize("provider,load_balance", CASES)
 def test_ring_matches_full_attention(provider, load_balance):
     import torch.multiprocessing as mp
