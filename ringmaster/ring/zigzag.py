@@ -27,6 +27,7 @@ import math
 import torch
 import torch.distributed as dist
 
+from ringmaster.compat import on_accelerator
 from ringmaster.ring.merge import _lse_to_bshd
 from ringmaster.ring.p2p_attn import _flash_ops, _peers, _prefetch, _shift_sync
 from ringmaster.ring.varlen_blocks import (
@@ -120,8 +121,8 @@ class ZigzagRingAttention(torch.autograd.Function):
             return out_bshd
 
         ops = _flash_ops()
-        if ops is None or not q.is_cuda:
-            raise RuntimeError("zigzag ring attention requires the CUDA flash kernel")
+        if ops is None or not on_accelerator(q):
+            raise RuntimeError("zigzag ring attention requires a flash kernel on an accelerator")
         fwd, _ = ops
         out = lse = None
         for s in range(world):

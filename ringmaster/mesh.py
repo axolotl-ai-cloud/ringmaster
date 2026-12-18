@@ -11,7 +11,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Optional
 
-from ringmaster.compat import require_torch
+from ringmaster.compat import mesh_device_type, require_torch
 from ringmaster.config import RingmasterConfig
 from ringmaster.runtime import CPRuntime
 
@@ -30,8 +30,8 @@ def intra_node_size() -> int:
     try:
         import torch
 
-        if torch.cuda.is_available():
-            return torch.cuda.device_count()
+        if torch.accelerator.is_available():
+            return torch.accelerator.device_count()
     except Exception:  # pragma: no cover - defensive
         pass
     return 1
@@ -53,12 +53,13 @@ def build_runtime(
     *,
     device_mesh: Optional["DeviceMesh"] = None,
     cp_dim: str = "cp",
-    device_type: str = "cuda",
+    device_type: Optional[str] = None,
 ) -> CPRuntime:
     """Resolve process groups and return a :class:`CPRuntime`. ``config`` must be
     normalized first (``RingmasterConfig.normalize`` — head-count is a model property)."""
     if not config.enabled:
         return CPRuntime(config=config)
+    device_type = device_type or mesh_device_type()
 
     require_torch()
     import torch.distributed as dist

@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ringmaster import setup
+from ringmaster.compat import mesh_device_type
 from ringmaster.config import RingmasterConfig
 from ringmaster.runtime import CPRuntime
 
@@ -36,7 +37,7 @@ def setup_from_parallelism_config(
     *,
     num_kv_heads: Optional[int] = None,
     inner_attn: str = "flash_attention_2",
-    device_type: str = "cuda",
+    device_type: Optional[str] = None,
     cp_dim: str = "cp",
 ) -> CPRuntime:
     """Install the ringmaster runtime from an accelerate ParallelismConfig.
@@ -50,6 +51,7 @@ def setup_from_parallelism_config(
     elif ring_config.size <= 1:
         ring_config.size = cp_size
 
+    device_type = device_type or mesh_device_type()
     mesh = _device_mesh(parallelism_config, device_type)
     return setup(
         ring_config,

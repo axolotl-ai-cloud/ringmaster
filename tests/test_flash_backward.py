@@ -1,4 +1,4 @@
-"""Opt-in CUDA accuracy and gradient checks for the dense Ring schedules."""
+"""Opt-in GPU accuracy and gradient checks for the dense Ring schedules."""
 
 import os
 import subprocess
@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 
 import pytest
-import torch
+from _accel import MULTI_GPU
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(torch.cuda.device_count() < 2, reason="requires two GPUs")
+@pytest.mark.skipif(not MULTI_GPU, reason="requires two GPUs")
 def test_flash_ring_backward_gqa():
     result = subprocess.run(
         [sys.executable, "-m", "torch.distributed.run", "--standalone",

@@ -1,16 +1,15 @@
 """Gated multi-GPU test: the memory-optimal p2p ring (flash fwd + flash-style
 reverse-ring backward, with the dk/dv rotation pipelined behind the next block's
-compute) vs single-GPU full causal attention at P=2 (NCCL). Validates the flash
+compute) vs single-GPU full causal attention at P=2 (NCCL/XCCL). Validates the flash
 backward on the real target — the CPU test (tests/test_ring_cpu.py) only exercises
-the explicit-softmax fallback. Requires >= 2 CUDA devices."""
+the explicit-softmax fallback. Requires >= 2 accelerator devices."""
 
 import math
 import os
 
 import pytest
 import torch
-
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import DEVICE_TYPE, MULTI_GPU, dist_backend, set_device
 
 
 def _worker(rank, world, out_q):
@@ -18,12 +17,12 @@ def _worker(rank, world, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29662")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         from ringmaster.ring.p2p_attn import ring_p2p_attention
 
-        dev = torch.device("cuda", rank)
+        dev = torch.device(DEVICE_TYPE, rank)
         B, H, D, S = 1, 8, 64, 1024
         loc = S // world
         scale = 1.0 / math.sqrt(D)
@@ -68,7 +67,7 @@ def _worker(rank, world, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 def test_p2p_gpu_fwd_bwd_matches_full_causal():
     import torch.multiprocessing as mp
 

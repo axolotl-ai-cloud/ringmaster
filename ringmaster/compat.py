@@ -33,3 +33,26 @@ def require_torch() -> None:
             f"ringmaster requires torch>={major}.{minor} for context parallelism; "
             f"found {torch.__version__}. Upgrade torch or disable context_parallel."
         )
+
+
+def default_device_type() -> str:
+    """The active accelerator's device type (``cuda``, ``xpu``, ...), or ``cpu``."""
+    import torch
+
+    accelerator = torch.accelerator.current_accelerator()
+    return accelerator.type if accelerator is not None else "cpu"
+
+
+def on_accelerator(tensor) -> bool:
+    """True for tensors on a GPU-class device, which is where the flash kernels run."""
+    return tensor.device.type not in ("cpu", "meta")
+
+
+def mesh_device_type() -> str:
+    """Device type for a mesh ringmaster builds: ``cpu`` under a gloo-only process group, which
+    can only move host tensors, else the active accelerator."""
+    import torch.distributed as dist
+
+    if dist.is_available() and dist.is_initialized() and dist.get_backend() == "gloo":
+        return "cpu"
+    return default_device_type()

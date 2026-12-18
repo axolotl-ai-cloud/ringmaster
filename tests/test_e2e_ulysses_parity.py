@@ -4,7 +4,7 @@ The correctness gate for the CP redesign: a tiny causal LM run with Ulysses
 sequence parallelism must produce, on each rank, logits equal to the
 corresponding sequence slice of the same model run with ordinary (full) attention.
 
-Requires >= 2 CUDA devices; skipped otherwise. Run with:
+Requires >= 2 accelerator devices; skipped otherwise. Run with:
     torchrun --nproc_per_node=2 -m pytest tests/test_e2e_ulysses_parity.py
 or directly (it spawns its own processes):
     python -m pytest tests/test_e2e_ulysses_parity.py
@@ -15,7 +15,7 @@ import os
 import pytest
 import torch
 
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import MULTI_GPU, dist_backend, set_device
 
 
 def _worker(rank: int, world: int, inner_attn: str, out_q):
@@ -23,8 +23,8 @@ def _worker(rank: int, world: int, inner_attn: str, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29588")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         import ringmaster as rm
         from ringmaster.shard import shard_batch
@@ -83,7 +83,7 @@ def _worker(rank: int, world: int, inner_attn: str, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 @pytest.mark.parametrize(
     "inner_attn,tol", [("sdpa", 2e-3), ("flash_attention_2", 3e-2)]
 )

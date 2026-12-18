@@ -4,7 +4,7 @@ The plugin installs `ContextParallelContextManager` (broadcast -> shard -> stash
 cu_seqlens -> attention). This drives that exact manager with a PACKED batch and
 checks each rank's shard logits equal the single-GPU flash-varlen reference, for
 every backend/layout the plugin can build (ulysses, ring, zigzag, distflash).
-Requires >= 2 CUDA devices.
+Requires >= 2 accelerator devices.
 """
 
 import os
@@ -12,7 +12,8 @@ import os
 import pytest
 import torch
 
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import MULTI_GPU, dist_backend, set_device
+
 
 # (backend, load_balance)
 CONFIGS = [
@@ -29,8 +30,8 @@ def _worker(rank, world, backend_name, lb_name, doc_lengths, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29616")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         import ringmaster as rm
         from ringmaster import ContextParallelContextManager
@@ -87,7 +88,7 @@ def _worker(rank, world, backend_name, lb_name, doc_lengths, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 @pytest.mark.parametrize("backend,lb", CONFIGS)
 @pytest.mark.parametrize("doc_lengths", [[24, 40], [16, 16, 32]])
 def test_plugin_contextmanager_varlen(backend, lb, doc_lengths):

@@ -4,6 +4,7 @@ import os
 
 import torch
 import torch.distributed as dist
+from _accel import DEVICE_TYPE, dist_backend, set_device
 from torch.nn import functional as F
 
 from ringmaster.config import RotateMethod
@@ -14,24 +15,24 @@ from ringmaster.ring.zigzag import zigzag_ring_attention
 
 def main():
     rank = int(os.environ["LOCAL_RANK"])
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl")
+    set_device(rank)
+    dist.init_process_group(dist_backend())
     try:
         world = dist.get_world_size()
         for mode in ("allgather", "head_tail", "distflash"):
             torch.manual_seed(29)
-            q = torch.randn(1, 4, 128, 32, device="cuda", dtype=torch.bfloat16)
-            k = torch.randn(1, 2, 128, 32, device="cuda", dtype=torch.bfloat16)
+            q = torch.randn(1, 4, 128, 32, device=DEVICE_TYPE, dtype=torch.bfloat16)
+            k = torch.randn(1, 2, 128, 32, device=DEVICE_TYPE, dtype=torch.bfloat16)
             v = torch.randn_like(k)
             ref = [t.clone().requires_grad_() for t in (q, k, v)]
             expected = F.scaled_dot_product_attention(*ref, is_causal=True, enable_gqa=True).transpose(1, 2)
             grad = torch.randn_like(expected)
             (expected * grad).sum().backward()
             if mode == "head_tail":
-                parts = torch.arange(128, device="cuda").chunk(2 * world)
+                parts = torch.arange(128, device=DEVICE_TYPE).chunk(2 * world)
                 indices = torch.cat((parts[rank], parts[2 * world - 1 - rank]))
             else:
-                indices = torch.arange(128, device="cuda").chunk(world)[rank]
+                indices = torch.arange(128, device=DEVICE_TYPE).chunk(world)[rank]
             local = [t[:, :, indices].contiguous().requires_grad_() for t in (q, k, v)]
             if mode == "allgather":
                 actual = ring_attention(*local, group=dist.group.WORLD, causal=True, scaling=None,

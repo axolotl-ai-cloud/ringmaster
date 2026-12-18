@@ -13,7 +13,8 @@ import os
 import pytest
 import torch
 
-CUDA_OK = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+from _accel import MULTI_GPU, dist_backend, set_device
+
 
 # (doc_lengths) — each pack sums to seq_len, seq_len divisible by world (2).
 PACKS = [[24, 40], [16, 16, 32], [10, 30, 24], [64]]
@@ -24,8 +25,8 @@ def _worker(rank, world, backend_name, doc_lengths, out_q):
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
     os.environ.setdefault("MASTER_PORT", "29612")
-    torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=world)
+    set_device(rank)
+    dist.init_process_group(dist_backend(), rank=rank, world_size=world)
     try:
         import ringmaster as rm
         from ringmaster.shard import shard_batch, varlen_meta
@@ -74,7 +75,7 @@ def _worker(rank, world, backend_name, doc_lengths, out_q):
         dist.destroy_process_group()
 
 
-@pytest.mark.skipif(not CUDA_OK, reason="needs >= 2 CUDA devices")
+@pytest.mark.skipif(not MULTI_GPU, reason="needs >= 2 accelerator devices")
 @pytest.mark.parametrize("backend", ["ulysses", "ring", "distflash"])
 @pytest.mark.parametrize("doc_lengths", PACKS)
 def test_varlen_cp_matches_single_gpu(backend, doc_lengths):

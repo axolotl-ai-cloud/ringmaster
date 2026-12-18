@@ -62,14 +62,12 @@ def timed_collective(op: str, nbytes: int, fn: Callable[[], object]):
     """Run ``fn`` (a collective), recording bytes + time if a profiler is active."""
     if _ACTIVE is None:
         return fn()
-    if torch.cuda.is_available():
-        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(
-            enable_timing=True
-        )
+    if torch.accelerator.is_available():
+        start, end = torch.Event(enable_timing=True), torch.Event(enable_timing=True)
         start.record()
         result = fn()
         end.record()
-        torch.cuda.synchronize()
+        torch.accelerator.synchronize()
         _ACTIVE.record(op, nbytes, start.elapsed_time(end))
     else:
         t0 = time.perf_counter()
@@ -89,11 +87,11 @@ class MemStats:
 @contextlib.contextmanager
 def profile_memory(device: Optional[int] = None):
     stats = MemStats()
-    if torch.cuda.is_available():
-        torch.cuda.reset_peak_memory_stats(device)
+    if torch.accelerator.is_available():
+        torch.accelerator.reset_peak_memory_stats(device)
         try:
             yield stats
         finally:
-            stats.peak_mb = torch.cuda.max_memory_allocated(device) / 2**20
+            stats.peak_mb = torch.accelerator.max_memory_allocated(device) / 2**20
     else:
         yield stats
